@@ -1,34 +1,18 @@
-import { resolveAMinerCitation } from "./citations";
-
-//test
-// const { XMLHttpRequest } = require('xmlhttprequest');
-//test
-
+import { name, version } from "../../package.json";
+import {
+  normalizeDOI,
+  normalizeTitle,
+  resolveAMinerCitation,
+  resolveOpenAlexCitation,
+  type CitationResult,
+} from "./citations";
 
 interface PaperInfo {
   strip(s: string): string;
   cleanString(s: string): string;
   minDistance(s1: string, s2: string): number;
-  getPaperCitationNumber(
-    item: any,
-    title: string,
-    update_func: (item: any, data: any) => void,
-  ): void;
-  getPaperCCFRank(
-    item: any,
-    title: string,
-    update_func: (item: any, data: any) => void,
-  ): void;
-  batchGetPaperCCFRank(
-    items: any[],
-    titles: string[],
-    callback: (item: any, data: any) => void,
-  ): void;
-  updatePaperInfo(
-    item: any,
-    title: string,
-    callback: (item: any, data: any) => void,
-  ): void;
+  getPaperCitationNumber(item: any, title: string): Promise<CitationResult>;
+  getPaperCCFRank(item: any, title: string): Promise<string>;
 }
 
 interface RankInfo {
@@ -5114,6 +5098,67 @@ export function resolveNetworkError(item: any, status: number): string {
     : formatNotableVenue(notableVenue);
 }
 
+// Zotero's privileged XMLHttpRequest throws if withCredentials is set.
+async function requestJSON(
+  url: string,
+  body?: string,
+): Promise<{ status: number; data?: unknown }> {
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open(body ? "POST" : "GET", url, true);
+    xhr.timeout = 15000;
+    xhr.setRequestHeader("Accept", "application/json");
+    if (body) xhr.setRequestHeader("Content-Type", "application/json");
+    await new Promise<void>((resolve) => {
+      xhr.addEventListener("readystatechange", () => {
+        if (xhr.readyState === xhr.DONE) resolve();
+      });
+      xhr.onerror = xhr.ontimeout = xhr.onabort = () => resolve();
+      xhr.send(body);
+    });
+    if (xhr.status !== 200) return { status: xhr.status };
+    try {
+      return { status: 200, data: JSON.parse(xhr.responseText) };
+    } catch {
+      return { status: 200 };
+    }
+  } catch {
+    return { status: 0 };
+  }
+}
+
+function searchTerms(title: string): string {
+  // Keep word boundaries and omit search operators in bibliographic titles.
+  return title
+    .normalize("NFKC")
+    .replace(/&amp;/gi, "&")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+async function getOpenAlexCitation(
+  item: any,
+  title: string,
+): Promise<CitationResult> {
+  let doi = "";
+  try {
+    doi = normalizeDOI(item.getField("DOI"));
+  } catch {
+    // Not every Zotero item type exposes a DOI field.
+  }
+  const terms = searchTerms(title);
+  if (!doi && !terms) return { citationNumber: "Not Found" };
+  const query = doi
+    ? `/https://doi.org/${encodeURIComponent(doi)}?`
+    : `?filter=title.search:${encodeURIComponent(terms)}&per_page=10&`;
+  const { status, data } = await requestJSON(
+    `https://api.openalex.org/works${query}select=id,title,doi,cited_by_count`,
+  );
+  if (doi && status === 404) return { citationNumber: "Not Found" };
+  if (status !== 200) return { citationNumber: `Error: OpenAlex ${status}` };
+  return resolveOpenAlexCitation(title, doi, data);
+}
+
 export const PaperInfo: PaperInfo = {
   strip(s: string): string {
     let result = s.toLowerCase().replace(/[.,^\s]/g, ""); //全部变成小写并去除所有空格逗号和句号
@@ -5131,7 +5176,7 @@ export const PaperInfo: PaperInfo = {
   },
 
   cleanString(input: string): string {
-    let alphanumeric = input.replace(/[^a-zA-Z0-9]/g, '');
+    const alphanumeric = input.replace(/[^a-zA-Z0-9]/g, "");
     return alphanumeric.toLowerCase();
   },
 
@@ -5162,11 +5207,8 @@ export const PaperInfo: PaperInfo = {
     return matrix[len1][len2];
   },
 
-  getPaperCitationNumber(
-    item: any,
-    title: string,
-    update_func: (item: any, data: any) => void,
-  ): void {
+  async getPaperCitationNumber(item, title) {
+    if (!normalizeTitle(title)) return { citationNumber: "Not Found" };
     const data = JSON.stringify({
       query: "",
       needDetails: true,
@@ -5184,139 +5226,41 @@ export const PaperInfo: PaperInfo = {
         },
       ],
     });
-    const xhr = new XMLHttpRequest();
-    xhr.timeout = 30000;
-    // This public endpoint needs no credentials. Setting withCredentials throws
-    // InvalidStateError in Zotero's privileged XMLHttpRequest context.
-
-    xhr.addEventListener("readystatechange", function (this: XMLHttpRequest) {
-      if (this.readyState === this.DONE) {
-        if (this.status !== 200) {
-          update_func(item, { citationNumber: `Error: ${this.status}` });
-          return;
-        }
-        let response: unknown;
-        try {
-          response = JSON.parse(this.responseText);
-        } catch (_error) {
-          update_func(item, { citationNumber: "Error: Invalid AMiner response" });
-          return;
-        }
-        update_func(item, resolveAMinerCitation(title, response));
-      }
-    });
-    xhr.open(
-      "POST",
+    const response = await requestJSON(
       "https://searchtest.aminer.cn/aminer-search/search/publication",
+      data,
     );
-    xhr.setRequestHeader("Accept", "application/json");
-    xhr.setRequestHeader(
-      "Accept-Language",
-      "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
-    );
-    xhr.setRequestHeader("Cache-Control", "no-cache");
-    xhr.setRequestHeader("Content-Type", "application/json");
-    xhr.setRequestHeader("Pragma", "no-cache");
-    xhr.setRequestHeader("Sec-Fetch-Dest", "empty");
-    xhr.setRequestHeader("Sec-Fetch-Mode", "cors");
-    xhr.setRequestHeader("Sec-Fetch-Site", "same-site");
-    xhr.setRequestHeader(
-      "User-Agent",
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0",
-    );
-    xhr.setRequestHeader(
-      "sec-ch-ua",
-      '"Not_A Brand";v="8", "Chromium";v="120", "Microsoft Edge";v="120"',
-    );
-    xhr.setRequestHeader("sec-ch-ua-mobile", "?0");
-    xhr.setRequestHeader("sec-ch-ua-platform", '"Windows"');
-    xhr.send(data);
-  },
-
-  getPaperCCFRank(
-    item: any,
-    title: string,
-    update_func: (item: any, data: any) => void,
-  ): void {
-
-    title = this.cleanString(title);
-    if (title === "") {
-      update_func(item, { ccfInfo: "Not Found" });
-      return;
+    if (response.status === 404 || response.status === 410) {
+      return getOpenAlexCitation(item, title);
     }
-
-    const xhr = new XMLHttpRequest();
-    const api_format = `https://dblp.timetrap.workers.dev/?query=${encodeURIComponent(title)}`;
-    xhr.open("GET", api_format, true);
-    xhr.onreadystatechange = function (this: XMLHttpRequest) {
-      if (this.readyState === 4) {
-        if (this.status !== 200) {
-          update_func(item, {
-            ccfInfo: resolveNetworkError(item, this.status),
-          });
-          return;
-        }
-        const resp = JSON.parse(this.responseText);
-        const urls = Array.isArray(resp?.urls) ? resp.urls : [];
-        update_func(item, { ccfInfo: resolveCCFInfo(item, title, urls) });
-      }
-    };
-    xhr.send();
+    if (response.status !== 200) {
+      return { citationNumber: `Error: ${response.status}` };
+    }
+    return resolveAMinerCitation(title, response.data);
   },
 
-  batchGetPaperCCFRank(
-    items: any[],
-    titles: string[],
-    update_func: (items: any[], data: any) => void,
-  ): void {
-    titles = titles.map(title => this.cleanString(title));
-
-    const xhr = new XMLHttpRequest();
-    const api_format = `https://dblp.timetrap.workers.dev/`;
-    const data = JSON.stringify({
-      queries: titles,
-    });
-    ztoolkit.log(data);
-    xhr.open("POST", api_format, true);
-    xhr.setRequestHeader("Content-Type", "application/json");
-    xhr.onreadystatechange = function (this: XMLHttpRequest) {
-      if (this.readyState === 4) {
-        if (this.status !== 200) {
-          update_func(
-            items,
-            items.map((item) => ({
-              ccfInfo: resolveNetworkError(item, this.status),
-            })),
-          );
-          return;
-        }
-
-        const resp = JSON.parse(this.responseText);
-        const results = items.map((item, index) => ({
-          ccfInfo: resolveCCFInfo(
-            item,
-            titles[index],
-            Array.isArray(resp?.[index]?.urls) ? resp[index].urls : [],
-          ),
-        }));
-        update_func(items, results);
-      }
-    };
-    xhr.send(data);
-  },
-
-  updatePaperInfo(
-    item: any,
-    title: string,
-    callback: (item: any, data: any) => void,
-  ): void {
-    // this.getPaperCitationNumber(item, title, callback); TODO: fix this
-    this.getPaperCCFRank(item, title, callback);
+  async getPaperCCFRank(item, title) {
+    const terms = searchTerms(title);
+    if (!terms) return resolveCCFInfo(item, "", []);
+    const { status, data } = await requestJSON(
+      `https://api.dblp.org/v1/search/publ/api?q=${encodeURIComponent(terms)}&format=json&h=200&app=${name}_${version}`,
+    );
+    if (status !== 200) return resolveNetworkError(item, status);
+    const hits = (
+      data as { result?: { hits?: { hit?: unknown; "@total"?: string } } }
+    )?.result?.hits;
+    if (hits?.["@total"] === "0") return resolveCCFInfo(item, "", []);
+    if (!Array.isArray(hits?.hit)) {
+      const venue = findNotableVenueFromItem(item);
+      return venue ? formatNotableVenue(venue) : "Error: Invalid DBLP response";
+    }
+    const urls = hits.hit
+      .map((hit) => hit?.info)
+      .filter(
+        (info) =>
+          typeof info?.title === "string" && typeof info.key === "string",
+      )
+      .map((info) => ({ title: normalizeTitle(info.title), url: info.key }));
+    return resolveCCFInfo(item, normalizeTitle(title), urls);
   },
 };
-
-//test
-// function callback(item: any, data: any) {
-//   console.log(data);
-// }
-// PaperInfo.updatePaperInfo({}, "Large Language Models for Recommendation: Progresses and Future Directions", callback);

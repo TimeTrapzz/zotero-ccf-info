@@ -12,30 +12,30 @@ You can obtain the CCF information of the corresponding paper by selecting one o
 
 # Citation counts / 引用次数
 
-The **Citations (AMiner)** column reports the count returned by AMiner. It is
-not a Google Scholar count. Database coverage, version grouping and update
-schedules differ; a low AMiner count does not establish that a paper has few
-citations in other databases. This plugin cannot correct missing citations in
-AMiner's index, and refreshing does not guarantee agreement with Google Scholar.
+CCF lookups send the paper title to the [DBLP publication search API](https://blog.dblp.org/2026/12/16/introducing-our-new-dedicated-home-for-automated-api-access-to-dblp/).
+The plugin matches the title against up to 200 hits and looks up the venue
+in its local CCF catalog. Batch updates run one paper at a time.
 
-Starting with v0.4.2, successful lookups record the source, retrieval time,
-matched title and AMiner record link (when available) in the existing
-**CCF Info & Citations** child note. The retrieval time is when the plugin
-queried AMiner, not when AMiner last updated its index. Existing notes remain
-readable; refresh an item to add this information.
+The **Citations** column uses AMiner first. If its search endpoint returns
+HTTP 404 or 410, the plugin queries [OpenAlex](https://help.openalex.org/api/authentication/)
+by DOI, or by title if no valid DOI is available. These requests also apply to
+automatic imports. OpenAlex limits anonymous usage. Check the **CCF Info &
+Citations** child note for the source, retrieval time, matched title and record
+link (when available). Existing notes remain readable. Refresh a paper to retry
+a failed lookup.
 
-Only an exact title match after normalizing case, whitespace and common
-typographic differences is accepted. The plugin searches the returned page
-(up to 100 records), not the full AMiner result set. It does not substitute the
-closest title or select the largest count from conflicting records.
+Counts can differ across databases and versions of a paper. Both sources
+require an exact title match after normalizing case, whitespace and common
+typographic differences. DOI lookups also require a matching DOI. Title
+searches inspect up to 100 AMiner records or 10 OpenAlex records.
 
-| Display       | Meaning                                                         |
-| ------------- | --------------------------------------------------------------- |
-| `0`           | AMiner explicitly returned zero citations for a matching title. |
-| `Not Found`   | No matching title was found on the returned page.               |
-| `Unavailable` | A matching record has a missing or invalid citation count.      |
-| `Ambiguous`   | Matching titles have conflicting citation counts.               |
-| `Error: ...`  | The request failed or AMiner returned an invalid response.      |
+| Display       | Meaning                                                        |
+| ------------- | -------------------------------------------------------------- |
+| `0`           | The source returned zero citations for a matching title.       |
+| `Not Found`   | No matching title was found on the returned page.              |
+| `Unavailable` | A matching record has a missing or invalid citation count.     |
+| `Ambiguous`   | Matching titles have conflicting citation counts.              |
+| `Error: ...`  | The request failed or the source returned an invalid response. |
 
 For a discrepancy, check the matched title and source link in the note, then
 search the full paper title in [Google Scholar](https://scholar.google.com/).
@@ -43,14 +43,12 @@ Report an incorrect title match separately from a difference between databases.
 Google Scholar is not queried automatically; see its
 [access guidance](https://scholar.google.com/intl/en/scholar/help.html#export).
 
-**中文说明：**“引用次数（AMiner）”显示的是 AMiner 返回的数字，不能等同于
-Google Scholar 的引用次数。不同数据库的收录、版本合并和更新进度可能不同；
-AMiner 数字偏低，并不代表论文在其他数据库中的引用也少。v0.4.2 起，更新成功后
-会在条目的“CCF Info & Citations”子笔记中保存来源、查询时间、匹配标题和
-AMiner 记录链接（如有）。查询时间不是上游数据的更新时间。更新已有条目即可
-补充这些信息。标题未匹配显示 `Not Found`，引用数缺失显示 `Unavailable`，
-同名记录的引用数冲突显示 `Ambiguous`，只有上游明确返回零才显示 `0`。
-如需 Google Scholar 口径，请在其网页按完整标题核对。
+**中文说明** 插件将标题发送至 DBLP 新版检索接口，根据匹配的会议或期刊查询本地 CCF 目录。
+引用次数优先查询 AMiner。若接口返回 404 或 410，插件会用 DOI 查询 OpenAlex，
+没有有效 DOI 时按标题查询。自动导入条目也会执行这些查询。OpenAlex 对匿名访问有额度限制。
+不同数据库的引用统计可能不同，请在“CCF Info & Citations”子笔记中核对来源、查询时间和匹配记录。
+对已有错误的条目，右键选择“获取 CCF 信息”可重新查询。标题未匹配显示 `Not Found`，
+引用数缺失显示 `Unavailable`，同名记录的引用数冲突显示 `Ambiguous`，只有来源明确返回零才显示 `0`。
 
 # Add missing journal/conference information
 
