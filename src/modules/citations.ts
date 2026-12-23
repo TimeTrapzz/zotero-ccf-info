@@ -1,5 +1,5 @@
 export interface CitationMetadata {
-  source: "AMiner";
+  source: "AMiner" | "OpenAlex";
   retrievedAt: string;
   matchedTitle: string;
   url?: string;
@@ -10,7 +10,7 @@ export interface CitationResult {
   citation?: CitationMetadata;
 }
 
-function normalizeTitle(title: string): string {
+export function normalizeTitle(title: string): string {
   return title
     .normalize("NFKC")
     .toLowerCase()
@@ -22,7 +22,7 @@ function normalizeTitle(title: string): string {
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
     .replace(/[\u2010-\u2015]/g, "-")
-    .replace(/[\s.,:\-]/g, "");
+    .replace(/[\s.,:-]/g, "");
 }
 
 /** An exact title is required; a nearest neighbour may be a different paper. */
@@ -34,11 +34,54 @@ export function resolveAMinerCitation(
   if (!Array.isArray(data?.hitList)) {
     return { citationNumber: "Error: Invalid AMiner response" };
   }
+  // hitsTotal includes pages that are not present in this response (PR #55).
+  return resolveCitation(title, data.hitList, "AMiner");
+}
+
+export function normalizeDOI(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const doi = value
+    .trim()
+    .replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, "");
+  return /^10\.\d{4,9}\/\S+$/.test(doi) ? doi.toLowerCase() : "";
+}
+
+export function resolveOpenAlexCitation(
+  title: string,
+  doi: string,
+  response: unknown,
+): CitationResult {
+  const data = response as { results?: unknown; id?: unknown } | null;
+  const works = doi
+    ? typeof data?.id === "string"
+      ? [data]
+      : null
+    : data?.results;
+  if (!Array.isArray(works)) {
+    return { citationNumber: "Error: Invalid OpenAlex response" };
+  }
+  return resolveCitation(
+    title,
+    works
+      .filter((work) => !doi || normalizeDOI(work?.doi) === doi)
+      .map((work) => ({
+        title: work?.title,
+        ncitation: work?.cited_by_count,
+        id: work?.id,
+      })),
+    "OpenAlex",
+  );
+}
+
+function resolveCitation(
+  title: string,
+  papers: any[],
+  source: CitationMetadata["source"],
+): CitationResult {
   const normalizedTitle = normalizeTitle(title);
   if (!normalizedTitle) return { citationNumber: "Not Found" };
 
-  // hitsTotal includes pages that are not present in this response (PR #55).
-  const matches = data.hitList.filter(
+  const matches = papers.filter(
     (paper) =>
       typeof paper?.title === "string" &&
       normalizeTitle(paper.title) === normalizedTitle,
@@ -58,12 +101,23 @@ export function resolveAMinerCitation(
   }
   const paper = matches[0];
   const citation: CitationMetadata = {
-    source: "AMiner",
+    source,
     retrievedAt: new Date().toISOString(),
     matchedTitle: paper.title,
   };
-  if (typeof paper.id === "string" && /^[a-zA-Z0-9_-]+$/.test(paper.id)) {
+  if (
+    source === "AMiner" &&
+    typeof paper.id === "string" &&
+    /^[a-zA-Z0-9_-]+$/.test(paper.id)
+  ) {
     citation.url = `https://www.aminer.cn/pub/${paper.id}`;
+  }
+  if (
+    source === "OpenAlex" &&
+    typeof paper.id === "string" &&
+    /^https:\/\/openalex\.org\/W\d+$/.test(paper.id)
+  ) {
+    citation.url = paper.id;
   }
   return { citationNumber: paper.ncitation, citation };
 }

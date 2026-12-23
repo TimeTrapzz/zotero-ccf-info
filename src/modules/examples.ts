@@ -36,6 +36,7 @@ export class ExampleFactory {
           // 移除HTML标签，提取JSON内容
           const textContent = noteContent
             .replace(/<[^>]*>/g, "")
+            .replace(/&#(?:x0*20|0*32);|&nbsp;|\u00a0/gi, " ")
             .replace(/&lt;/g, "<")
             .replace(/&gt;/g, ">")
             .replace(/&quot;/g, '"')
@@ -92,10 +93,6 @@ export class ExampleFactory {
         ccfNote = new Zotero.Item("note");
         ccfNote.libraryID = item.libraryID;
         ccfNote.parentID = item.id;
-        // 设置临时内容以便note有标题
-        ccfNote.setNote(`<div><b>${CCF_INFO_NOTE_TITLE}</b></div>`);
-        await ccfNote.saveTx();
-        ztoolkit.log("Created new CCF note for item:", item.id);
       }
 
       // 获取现有数据
@@ -208,81 +205,58 @@ export class ExampleFactory {
     ]);
   }
 
+  // Share one queue across menu actions and automatic imports. DBLP permits
+  // two requests per second for clients that identify their app and version.
+  private static pending = Promise.resolve();
+  private static nextRequest = 0;
+
   public static async handleGetCCFInfo(items: Zotero.Item[]) {
-    if (!items || items.length === 0) return;
-    ztoolkit.log("handleGetCCFInfo", items);
-    if (items.length === 1) {
-      await ExampleFactory.handleSingleItem(items[0]);
-    } else {
-      await ExampleFactory.handleMultipleItems(items);
+    if (!items?.length) return;
+    const progressWindow = new ztoolkit.ProgressWindow(
+      getString("paper-info-update"),
+      {
+        closeOtherProgressWindows: true,
+      },
+    );
+    progressWindow.createLine({
+      text:
+        items.length === 1
+          ? getString("requesting-citation-single")
+          : getString("requesting-citations-multiple", {
+              args: { count: items.length },
+            }),
+      type: "default",
+    });
+    progressWindow.show();
+    progressWindow.startCloseTimer(2000);
+
+    for (const item of items) {
+      this.pending = this.pending
+        .then(async () => {
+          const delay = this.nextRequest - Date.now();
+          if (delay > 0)
+            await new Promise((resolve) => setTimeout(resolve, delay));
+          if (!addon.data.alive) return;
+          const title = item.getField("title");
+          this.nextRequest = Date.now() + 550;
+          const [ccfInfo, result] = await Promise.all([
+            PaperInfo.getPaperCCFRank(item, title),
+            PaperInfo.getPaperCitationNumber(item, title),
+          ]);
+          if (!addon.data.alive) return;
+          // Commit both results without re-reading a newly created child note.
+          await this.saveCCFInfoToNote(
+            item,
+            ccfInfo,
+            result.citationNumber,
+            result.citation,
+          );
+        })
+        .catch((error) => {
+          ztoolkit.log("Error updating CCF info:", error);
+        });
     }
-  }
-
-  private static async handleSingleItem(entry: Zotero.Item) {
-    const progressWindow = new ztoolkit.ProgressWindow(getString("paper-info-update"), {
-      closeOtherProgressWindows: true
-    });
-    progressWindow.createLine({
-      text: getString("requesting-citation-single"),
-      type: "default"
-    });
-    progressWindow.show();
-    progressWindow.startCloseTimer(2000);
-
-    // Get new CCF rank and citation number
-    PaperInfo.getPaperCCFRank(
-      entry,
-      entry.getField("title"),
-      async (item, data) => {
-        await ExampleFactory.saveCCFInfoToNote(item, data.ccfInfo);
-        ExampleFactory.updateCitationNumber(entry, 1);
-      },
-    );
-  }
-
-  private static async handleMultipleItems(items: Zotero.Item[]) {
-    const progressWindow = new ztoolkit.ProgressWindow(getString("paper-info-update"), {
-      closeOtherProgressWindows: true
-    });
-    progressWindow.createLine({
-      text: getString("requesting-citations-multiple", { args: { count: items.length } }),
-      type: "default"
-    });
-    progressWindow.show();
-    progressWindow.startCloseTimer(2000);
-
-    const titles = items.map(item => item.getField("title"));
-    PaperInfo.batchGetPaperCCFRank(
-      items,
-      titles,
-      async (items, data) => {
-        if (data.length === items.length) {
-          for (let index = 0; index < items.length; index++) {
-            const entry = items[index];
-            await ExampleFactory.saveCCFInfoToNote(entry, data[index].ccfInfo);
-            ExampleFactory.updateCitationNumber(entry, index, items.length);
-          }
-        } else {
-          for (let index = 0; index < items.length; index++) {
-            const entry = items[index];
-            await ExampleFactory.saveCCFInfoToNote(entry, data.ccfInfo);
-            ExampleFactory.updateCitationNumber(entry, items.length, index);
-          }
-        }
-      },
-    );
-  }
-
-  private static async updateCitationNumber(entry: Zotero.Item, index?: number, total?: number) {
-    PaperInfo.getPaperCitationNumber(
-      entry,
-      entry.getField("title"),
-      async (item, data) => {
-        await ExampleFactory.saveCCFInfoToNote(
-          item, undefined, data.citationNumber, data.citation,
-        );
-      },
-    );
+    await this.pending;
   }
 
   static registerRightClickMenuItem() {

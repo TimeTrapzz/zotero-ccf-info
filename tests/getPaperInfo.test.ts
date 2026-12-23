@@ -1,10 +1,7 @@
 import { deepEqual, equal, match } from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ExampleFactory } from "../src/modules/examples";
-import {
-  resolveAMinerCitation,
-  type CitationResult,
-} from "../src/modules/citations";
+import { resolveAMinerCitation } from "../src/modules/citations";
 
 import {
   PaperInfo,
@@ -217,12 +214,10 @@ describe("citation lookup", () => {
     responseText,
     status = 200,
   } of cases) {
-    it(name, (t) => {
+    it(name, async (t) => {
       const title = "Example paper";
       const item = makeItem({ title });
-      let requested = false;
-      let result: CitationResult | undefined;
-      let callbackCount = 0;
+      let requests = 0;
 
       class PrivilegedXHR {
         DONE = 4;
@@ -268,7 +263,7 @@ describe("citation lookup", () => {
 
         send(body: string) {
           equal(JSON.parse(body).searchKeyWordList[0].keyword, title);
-          requested = true;
+          requests++;
           this.readyState = this.DONE;
           this.listener?.call(this);
         }
@@ -290,14 +285,9 @@ describe("citation lookup", () => {
         value: PrivilegedXHR,
       });
 
-      PaperInfo.getPaperCitationNumber(item, title, (updatedItem, data) => {
-        equal(updatedItem, item);
-        callbackCount++;
-        result = data;
-      });
+      const result = await PaperInfo.getPaperCitationNumber(item, title);
 
-      equal(requested, true);
-      equal(callbackCount, 1);
+      equal(requests, 1);
       equal(result?.citationNumber, citationNumber);
       if (typeof citationNumber === "number") {
         equal(result?.citation?.source, "AMiner");
@@ -475,11 +465,14 @@ describe("citation note persistence", () => {
     // A legacy note remains readable before it has citation provenance.
     equal(factory.getCCFInfoFromNote(item).citationNumber, 10);
     equal(factory.getCCFInfoFromNote(item).citation, undefined);
+    content =
+      '<pre>{&#x20;&nbsp;"ccfInfo":"CCF-A NeurIPS",&#32;"citationNumber":"Error: 404"}</pre>';
+    equal(factory.getCCFInfoFromNote(item).ccfInfo, "CCF-A NeurIPS");
     const citation = {
-      source: "AMiner",
+      source: "OpenAlex",
       retrievedAt: "2026-09-21T00:00:00.000Z",
       matchedTitle: 'Robots & Learning: x < y, "quoted", literal &lt;',
-      url: "https://www.aminer.cn/pub/example",
+      url: "https://openalex.org/W123",
     };
     await factory.saveCCFInfoToNote(item, undefined, 0, citation);
     deepEqual(factory.getCCFInfoFromNote(item), {
