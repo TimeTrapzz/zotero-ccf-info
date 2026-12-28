@@ -5052,6 +5052,24 @@ export function formatNotableVenue(venue: NotableVenueInfo): string {
   return `CCF-None ${venue.abbr}`;
 }
 
+// PACM PL publishes several conference issues in the same volume. DBLP
+// exposes the conference in info.number, not in the journal key or year.
+function pacmplRank(number: unknown): RankInfo {
+  const issue = typeof number === "string" ? number.trim().toUpperCase() : "";
+  switch (issue) {
+    case "OOPSLA":
+    case "OOPSLA1":
+    case "OOPSLA2":
+      return ccfRankList["/conf/oopsla"];
+    case "PLDI":
+    case "POPL":
+    case "ICFP":
+      return ccfRankList[`/conf/${issue.toLowerCase()}`];
+    default:
+      return ccfRankList["/journals/pacmpl"];
+  }
+}
+
 export function resolveCCFInfo(item: any, title: string, urls: any[]): string {
   let notableVenue: NotableVenueInfo | undefined;
   let unrankedVenue: string | undefined;
@@ -5068,7 +5086,10 @@ export function resolveCCFInfo(item: any, title: string, urls: any[]): string {
     }
 
     const venuePath = `/${url.substring(0, lastSlash)}`;
-    const rankInfo = ccfRankList[venuePath];
+    const rankInfo =
+      venuePath === "/journals/pacmpl"
+        ? pacmplRank(result.number)
+        : ccfRankList[venuePath];
     if (rankInfo !== undefined) {
       return `CCF-${rankInfo.rank} ${rankInfo.abbr}`;
     }
@@ -5260,7 +5281,11 @@ export const PaperInfo: PaperInfo = {
         (info) =>
           typeof info?.title === "string" && typeof info.key === "string",
       )
-      .map((info) => ({ title: normalizeTitle(info.title), url: info.key }));
+      .map((info) => ({
+        title: normalizeTitle(info.title),
+        url: info.key,
+        number: info.number,
+      }));
     return resolveCCFInfo(item, normalizeTitle(title), urls);
   },
 };

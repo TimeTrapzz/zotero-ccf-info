@@ -139,6 +139,21 @@ it("sends word boundaries and app identity to DBLP v1 and ranks info.key", async
   match(requests[0], /&app=zotero-ccf-info_\d+\./);
 });
 
+it("reads the PACM PL conference issue from DBLP search results (#29)", async (t) => {
+  const paper = "On the complexity of checking transactional consistency";
+  const info = {
+    title: paper + ".",
+    key: "journals/pacmpl/BiswasE19",
+    volume: "3",
+    number: "OOPSLA",
+  };
+  const requests = mockRequests(t, [
+    [200, { result: { hits: { hit: [{ info }] } } }],
+  ]);
+  equal(await PaperInfo.getPaperCCFRank(item, paper), "CCF-A OOPSLA");
+  equal(requests.length, 1);
+});
+
 it("distinguishes empty DBLP hits, invalid JSON, and HTTP errors", async (t) => {
   mockRequests(t, [
     [200, { result: { hits: { "@total": "0" } } }],
