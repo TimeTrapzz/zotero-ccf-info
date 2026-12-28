@@ -1,5 +1,10 @@
 import { name, version } from "../../package.json";
 import {
+  hasNeurIPSMetadata,
+  isAcceptedNeurIPSNote,
+  openReviewId,
+} from "./neurips";
+import {
   normalizeDOI,
   normalizeTitle,
   resolveAMinerCitation,
@@ -5019,6 +5024,11 @@ export function normalizeVenueName(value: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
+function neuripsLabel(): string {
+  const venue = ccfRankList["/conf/nips"];
+  return `CCF-${venue.rank} ${venue.abbr}`;
+}
+
 export function findNotableVenueFromItem(
   item: any,
 ): NotableVenueInfo | undefined {
@@ -5102,6 +5112,13 @@ export function resolveCCFInfo(item: any, title: string, urls: any[]): string {
     }
   }
 
+  if (
+    !notableVenue &&
+    (!unrankedVenue || unrankedVenue === "CORR") &&
+    hasNeurIPSMetadata(item)
+  ) {
+    return neuripsLabel();
+  }
   notableVenue ??= findNotableVenueFromItem(item);
   if (notableVenue !== undefined) {
     return formatNotableVenue(notableVenue);
@@ -5113,6 +5130,7 @@ export function resolveCCFInfo(item: any, title: string, urls: any[]): string {
 }
 
 export function resolveNetworkError(item: any, status: number): string {
+  if (hasNeurIPSMetadata(item)) return neuripsLabel();
   const notableVenue = findNotableVenueFromItem(item);
   return notableVenue === undefined
     ? `Net Error: ${status}`
@@ -5146,6 +5164,18 @@ async function requestJSON(
   } catch {
     return { status: 0 };
   }
+}
+
+async function checkOpenReview(item: Zotero.Item, title: string, rank: string) {
+  if (rank !== "CCF-None CORR" && rank !== "Not Found") return rank;
+  const id = openReviewId(item);
+  if (!id) return rank;
+  const { status, data } = await requestJSON(
+    `https://api2.openreview.net/notes?id=${encodeURIComponent(id)}`,
+  );
+  return status === 200 && isAcceptedNeurIPSNote(data, id, title)
+    ? neuripsLabel()
+    : rank;
 }
 
 function searchTerms(title: string): string {
@@ -5270,8 +5300,11 @@ export const PaperInfo: PaperInfo = {
     const hits = (
       data as { result?: { hits?: { hit?: unknown; "@total"?: string } } }
     )?.result?.hits;
-    if (hits?.["@total"] === "0") return resolveCCFInfo(item, "", []);
+    if (hits?.["@total"] === "0") {
+      return checkOpenReview(item, title, resolveCCFInfo(item, "", []));
+    }
     if (!Array.isArray(hits?.hit)) {
+      if (hasNeurIPSMetadata(item)) return neuripsLabel();
       const venue = findNotableVenueFromItem(item);
       return venue ? formatNotableVenue(venue) : "Error: Invalid DBLP response";
     }
@@ -5286,6 +5319,7 @@ export const PaperInfo: PaperInfo = {
         url: info.key,
         number: info.number,
       }));
-    return resolveCCFInfo(item, normalizeTitle(title), urls);
+    const rank = resolveCCFInfo(item, normalizeTitle(title), urls);
+    return checkOpenReview(item, title, rank);
   },
 };

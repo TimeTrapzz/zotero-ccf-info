@@ -117,6 +117,43 @@ it("reports OpenAlex rate limiting without retrying", async (t) => {
   equal(requests.length, 2);
 });
 
+it("checks a public OpenReview ID only for unresolved DBLP results", async (t) => {
+  const entry = {
+    getField: (key: string) =>
+      key === "url" ? "https://openreview.net/forum?id=abc" : "",
+  };
+  const hit = [{ info: { title, key: "journals/corr/example" } }];
+  const notes = [
+    {
+      id: "abc",
+      forum: "abc",
+      content: {
+        title: { value: title },
+        venueid: { value: "NeurIPS.cc/2024/Conference" },
+      },
+    },
+  ];
+  const requests = mockRequests(t, [
+    [200, { result: { hits: { hit } } }],
+    [403, "Challenge"],
+    [200, { result: { hits: { "@total": "0" } } }],
+    [200, { notes }],
+    [
+      200,
+      {
+        result: {
+          hits: { hit: [{ info: { title, key: "conf/cvpr/article" } }] },
+        },
+      },
+    ],
+  ]);
+  equal(await PaperInfo.getPaperCCFRank(entry, title), "CCF-None CORR");
+  equal(requests[1], "GET https://api2.openreview.net/notes?id=abc");
+  equal(await PaperInfo.getPaperCCFRank(entry, title), "CCF-A NeurIPS");
+  equal(await PaperInfo.getPaperCCFRank(entry, title), "CCF-A CVPR");
+  equal(requests.length, 5);
+});
+
 it("sends word boundaries and app identity to DBLP v1 and ranks info.key", async (t) => {
   const hit = [
     { info: { title: "Another paper", key: "conf/nips/other" } },
