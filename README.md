@@ -4,6 +4,15 @@
 
 This is a plugin for easily obtaining the ccf rating of a paper, the corresponding conference/journal and the number of citations in [Zotero](https://www.zotero.org/).
 
+> [!IMPORTANT]
+> **Maintenance notice:** I no longer use Zotero myself. This project is now
+> maintained entirely by OpenAI Codex on a best-effort basis. I no longer
+> personally test each release in Zotero. Reproducible bug reports and community
+> contributions are welcome.
+>
+> **维护说明：** 由于本人已不再使用 Zotero，本项目现由 OpenAI Codex 全权负责日常维护，
+> 本人不再亲自测试每次发布。维护以尽力而为为原则，欢迎提交可复现的 Bug 和 PR。
+
 # Usage
 
 You can obtain the CCF information of the corresponding paper by selecting one or more entries and clicking "Get CCF Info" in the right-click menu.
@@ -18,7 +27,7 @@ in its local CCF catalog. Batch updates run one paper at a time.
 
 For a missing DBLP match or a CoRR-only record, the plugin checks explicit
 NeurIPS venue metadata in Zotero. For unresolved OpenReview forum or PDF
-links it sends only the public note ID to the OpenReview v2 API. A matching
+links it sends only the note ID from the link to the OpenReview v2 API. A matching
 title and accepted main-conference venue ID are required to change the result.
 If access is denied or the record is inconclusive, the DBLP result is kept.
 
