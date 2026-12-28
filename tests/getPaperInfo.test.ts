@@ -486,6 +486,16 @@ describe("citation note persistence", () => {
       (column) => column.dataKey === "citationNumber",
     );
     equal(citationColumn.dataProvider(item, "citationNumber"), "0");
+    await factory.saveCCFInfoToNote(
+      item,
+      "Net Error: 503",
+      "Error: OpenAlex 429",
+    );
+    deepEqual(factory.getCCFInfoFromNote(item), {
+      ccfInfo: "CCF-A NeurIPS",
+      citationNumber: 0,
+      citation,
+    });
     await factory.saveCCFInfoToNote(item, "CCF-A ICML");
     deepEqual(factory.getCCFInfoFromNote(item), {
       ccfInfo: "CCF-A ICML",
@@ -496,6 +506,12 @@ describe("citation note persistence", () => {
     equal(factory.getCCFInfoFromNote(item).citation, undefined);
     equal(factory.getCCFInfoFromNote(item).citationNumber, "Not Found");
     equal(citationColumn.dataProvider(item, "citationNumber"), "Not Found");
+    content = '<pre>{"ccfInfo":"CCF-C ?ED:100000","citationNumber":""}</pre>';
+    const rankColumn = columns.find((column) => column.dataKey === "ccfInfo");
+    equal(
+      rankColumn.dataProvider(item, "ccfInfo"),
+      "ccfinfo-legacy-unverified",
+    );
   });
 });
 

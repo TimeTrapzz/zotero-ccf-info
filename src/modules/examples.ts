@@ -13,6 +13,20 @@ interface CCFInfoData {
   citation?: CitationMetadata;
 }
 
+type Outcome = "complete" | "partial" | "unmatched" | "failed";
+
+function requestFailed(value: string | number | undefined): boolean {
+  return typeof value === "string" && /^(?:Net )?Error:/.test(value);
+}
+
+function outcome(rank: string, count: string | number): Outcome {
+  if (requestFailed(rank) || requestFailed(count)) return "failed";
+  const hasVenue = rank.startsWith("CCF-");
+  const hasCount = typeof count === "number";
+  if (hasVenue && hasCount) return "complete";
+  return hasVenue || hasCount ? "partial" : "unmatched";
+}
+
 export class ExampleFactory {
   // 从note中获取CCF信息
   private static getCCFInfoFromNote(item: Zotero.Item): CCFInfoData {
@@ -51,7 +65,7 @@ export class ExampleFactory {
             const data = JSON.parse(jsonMatch[0]) as CCFInfoData;
             ztoolkit.log("Parsed data:", data);
             return {
-              ccfInfo: data.ccfInfo || "",
+              ccfInfo: typeof data.ccfInfo === "string" ? data.ccfInfo : "",
               citationNumber: data.citationNumber ?? "",
               citation: data.citation,
             };
@@ -72,7 +86,6 @@ export class ExampleFactory {
     citation?: CitationMetadata,
   ) {
     try {
-
       // getNotes()返回的是note ID数组
       const noteIDs = item.getNotes();
       let ccfNote: Zotero.Item | null = null;
@@ -98,18 +111,22 @@ export class ExampleFactory {
       // 获取现有数据
       const existingData = ExampleFactory.getCCFInfoFromNote(item);
 
-      // 只更新提供的字段，保留现有值
-      const finalCcfInfo = ccfInfo !== undefined && ccfInfo !== "" ? ccfInfo : existingData.ccfInfo;
-      const finalCitationNumber = citationNumber !== undefined && citationNumber !== "" ? citationNumber : existingData.citationNumber;
-
-      // 构建JSON数据
+      // A transient error in one service must not erase a successful
+      // result from an earlier refresh, including zero and its provenance.
+      const keepRank =
+        !ccfInfo ||
+        (requestFailed(ccfInfo) && existingData.ccfInfo.startsWith("CCF-"));
+      const keepCount =
+        citationNumber === undefined ||
+        citationNumber === "" ||
+        (requestFailed(citationNumber) &&
+          typeof existingData.citationNumber === "number");
       const jsonData: CCFInfoData = {
-        ccfInfo: finalCcfInfo,
-        citationNumber: finalCitationNumber,
-        citation:
-          citationNumber !== undefined && citationNumber !== ""
-            ? citation
-            : existingData.citation,
+        ccfInfo: keepRank ? existingData.ccfInfo : ccfInfo,
+        citationNumber: keepCount
+          ? existingData.citationNumber
+          : citationNumber,
+        citation: keepCount ? existingData.citation : citation,
       };
 
       // 构建note内容（使用HTML格式包装JSON，便于在Zotero中查看）
@@ -123,38 +140,35 @@ export class ExampleFactory {
       ccfNote.setNote(noteContent);
       await ccfNote.saveTx();
 
-      // 等待一小段时间确保保存完成
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      // 刷新列显示
       ExampleFactory.refreshItemTreeRow(item);
+      return true;
     } catch (error) {
       ztoolkit.log("Error saving CCF info to note:", error);
+      return false;
     }
   }
 
-  // 刷新条目树中的行显示
+  // Avoid refreshing the entire selection twice per paper.
   private static refreshItemTreeRow(item: Zotero.Item) {
     try {
-      // 方法1: 使用 Zotero.Notifier 触发刷新
-      Zotero.Notifier.trigger('refresh', 'item', [item.id]);
-
-      // 方法2: 尝试直接刷新itemsView
-      const ZoteroPane = Zotero.getActiveZoteroPane();
-      if (ZoteroPane && ZoteroPane.itemsView) {
-        try {
-          const rowIndex = ZoteroPane.itemsView.getRowIndexByID(item.id.toString());
-          if (rowIndex !== false && rowIndex !== undefined) {
-            ZoteroPane.itemsView.tree.invalidateRow(rowIndex);
-          }
-        } catch (e) {
-          ztoolkit.log("Could not invalidate specific row, refreshing all:", e);
-        }
+      const view = Zotero.getActiveZoteroPane()?.itemsView;
+      const row = view && view.getRowIndexByID?.(String(item.id));
+      if (
+        view &&
+        typeof row === "number" &&
+        row >= 0 &&
+        view.tree?.invalidateRow
+      ) {
+        view.tree.invalidateRow(row);
+        return;
       }
-
-      ztoolkit.log("Refreshed display for item:", item.id);
     } catch (error) {
-      ztoolkit.log("Error refreshing item tree row:", error);
+      ztoolkit.log("Could not invalidate item row:", error);
+    }
+    try {
+      Zotero.Notifier.trigger("refresh", "item", [item.id]);
+    } catch (error) {
+      ztoolkit.log("Could not refresh item tree:", error);
     }
   }
 
@@ -167,13 +181,20 @@ export class ExampleFactory {
         dataProvider: (item: Zotero.Item, dataKey: string) => {
           try {
             // 确保是正常条目，不是note或附件
-            if (!item || !item.itemTypeID || item.isNote() || item.isAttachment()) {
+            if (
+              !item ||
+              !item.itemTypeID ||
+              item.isNote() ||
+              item.isAttachment()
+            ) {
               return "";
             }
 
             const data = ExampleFactory.getCCFInfoFromNote(item);
-            const result = data.ccfInfo || "";
-            return result;
+            // Old versions appended the title edit distance to guessed ranks.
+            return /\?ED:\d+$/.test(data.ccfInfo)
+              ? getString("legacy-unverified")
+              : data.ccfInfo;
           } catch (error) {
             ztoolkit.log("Error in ccfInfo dataProvider:", error);
             return "";
@@ -188,7 +209,12 @@ export class ExampleFactory {
         dataProvider: (item: Zotero.Item, dataKey: string) => {
           try {
             // 确保是正常条目，不是note或附件
-            if (!item || !item.itemTypeID || item.isNote() || item.isAttachment()) {
+            if (
+              !item ||
+              !item.itemTypeID ||
+              item.isNote() ||
+              item.isAttachment()
+            ) {
               return "";
             }
 
@@ -210,53 +236,118 @@ export class ExampleFactory {
   private static pending = Promise.resolve();
   private static nextRequest = 0;
 
-  public static async handleGetCCFInfo(items: Zotero.Item[]) {
-    if (!items?.length) return;
-    const progressWindow = new ztoolkit.ProgressWindow(
-      getString("paper-info-update"),
-      {
-        closeOtherProgressWindows: true,
-      },
-    );
-    progressWindow.createLine({
-      text:
-        items.length === 1
-          ? getString("requesting-citation-single")
-          : getString("requesting-citations-multiple", {
-              args: { count: items.length },
-            }),
-      type: "default",
-    });
-    progressWindow.show();
-    progressWindow.startCloseTimer(2000);
+  private static active?: ReturnType<typeof ExampleFactory.createBatch>;
 
-    for (const item of items) {
-      this.pending = this.pending
-        .then(async () => {
-          const delay = this.nextRequest - Date.now();
-          if (delay > 0)
-            await new Promise((resolve) => setTimeout(resolve, delay));
-          if (!addon.data.alive) return;
-          const title = item.getField("title");
-          this.nextRequest = Date.now() + 550;
-          const [ccfInfo, result] = await Promise.all([
-            PaperInfo.getPaperCCFRank(item, title),
-            PaperInfo.getPaperCitationNumber(item, title),
-          ]);
-          if (!addon.data.alive) return;
-          // Commit both results without re-reading a newly created child note.
-          await this.saveCCFInfoToNote(
-            item,
-            ccfInfo,
-            result.citationNumber,
-            result.citation,
-          );
-        })
-        .catch((error) => {
+  private static showProgress() {
+    try {
+      const popup = new ztoolkit.ProgressWindow(getString("paper-info-update"), {
+        closeOnClick: true,
+      });
+      popup.createLine({
+        text: getString("requesting-citation-single"),
+        progress: 0,
+      });
+      // Toolkit defaults to five seconds unless show(0) is used.
+      popup.show(0);
+      return popup;
+    } catch (error) {
+      ztoolkit.log("Could not show CCF progress:", error);
+      return undefined;
+    }
+  }
+
+  private static createBatch() {
+    return {
+      popup: this.showProgress(),
+      total: 0,
+      done: 0,
+      complete: 0,
+      partial: 0,
+      unmatched: 0,
+      failed: 0,
+    };
+  }
+
+  private static updateProgress(
+    batch: ReturnType<typeof ExampleFactory.createBatch>,
+  ) {
+    const { popup, total, done, complete, partial, unmatched, failed } = batch;
+    const finished = done === total;
+    if (finished) this.active = undefined;
+    if (!popup) return;
+    try {
+      const percent = Math.floor((done * 100) / total);
+      const text = finished
+        ? getString("batch-results", {
+            args: { total, complete, partial, unmatched, failed },
+          })
+        : getString("batch-progress", { args: { done, total, percent } });
+      popup.changeLine({
+        text,
+        progress: percent,
+        // Toolkit's legacy tick/cross icons are missing in Zotero 10.
+        icon: finished
+          ? `chrome://${config.addonRef}/content/icons/favicon@0.5x.png`
+          : undefined,
+      });
+      if (finished) popup.startCloseTimer(failed ? 8000 : 4500);
+    } catch (error) {
+      // Dismissing a progress window must not interrupt a running batch.
+      ztoolkit.log("Could not update CCF progress:", error);
+    }
+  }
+
+  private static async updateItem(item: Zotero.Item): Promise<Outcome> {
+    const delay = this.nextRequest - Date.now();
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (!addon.data.alive) return "failed";
+    const title = item.getField("title");
+    this.nextRequest = Date.now() + 550;
+    const [ccfInfo, result] = await Promise.all([
+      PaperInfo.getPaperCCFRank(item, title),
+      PaperInfo.getPaperCitationNumber(item, title),
+    ]);
+    if (!addon.data.alive) return "failed";
+    const saved = await this.saveCCFInfoToNote(
+      item,
+      ccfInfo,
+      result.citationNumber,
+      result.citation,
+    );
+    return saved ? outcome(ccfInfo, result.citationNumber) : "failed";
+  }
+
+  public static async handleGetCCFInfo(items: Zotero.Item[]) {
+    const papers = items?.filter((item) => item.isRegularItem?.() !== false);
+    if (!papers?.length) return;
+    // Manual refreshes and automatic imports share a queue and one counter.
+    const batch = (this.active ??= this.createBatch());
+    batch.total += papers.length;
+    this.updateProgress(batch);
+    for (const item of papers) {
+      this.pending = this.pending.then(async () => {
+        if (!addon.data.alive) return;
+        let status: Outcome = "failed";
+        try {
+          status = await this.updateItem(item);
+        } catch (error) {
           ztoolkit.log("Error updating CCF info:", error);
-        });
+        } finally {
+          if (addon.data.alive) {
+            batch[status]++;
+            batch.done++;
+            this.updateProgress(batch);
+          }
+        }
+      });
     }
     await this.pending;
+  }
+
+  static closeProgress() {
+    const batch = this.active;
+    this.active = undefined;
+    batch?.popup?.close();
   }
 
   static registerRightClickMenuItem() {
@@ -319,7 +410,7 @@ export class ExampleFactory {
 
   static async exampleNotifierCallback(regularItems: any) {
     // 等待 10s 以防止 Zotero 未完成条目添加
-    await new Promise(resolve => setTimeout(resolve, 10000));
+    await new Promise((resolve) => setTimeout(resolve, 10000));
     if (!addon?.data.alive) return;
     await ExampleFactory.handleGetCCFInfo(regularItems);
   }

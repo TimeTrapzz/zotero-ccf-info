@@ -159,6 +159,7 @@ it("saves both fields together for each batch entry even when one service fails"
     log() {},
     ProgressWindow: class {
       createLine() {}
+      changeLine() {}
       show() {}
       startCloseTimer() {}
     },
@@ -169,6 +170,7 @@ it("saves both fields together for each batch entry even when one service fails"
     "saveCCFInfoToNote",
     async (...args: unknown[]) => {
       saved.push(args);
+      return true;
     },
   );
   const entries = ["One", "Two"].map((title) => ({ getField: () => title }));
