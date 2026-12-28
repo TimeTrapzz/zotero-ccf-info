@@ -16,6 +16,12 @@ CCF lookups send the paper title to the [DBLP publication search API](https://bl
 The plugin matches the title against up to 200 hits and looks up the venue
 in its local CCF catalog. Batch updates run one paper at a time.
 
+For a missing DBLP match or a CoRR-only record, the plugin checks explicit
+NeurIPS venue metadata in Zotero. For unresolved OpenReview forum or PDF
+links it sends only the public note ID to the OpenReview v2 API. A matching
+title and accepted main-conference venue ID are required to change the result.
+If access is denied or the record is inconclusive, the DBLP result is kept.
+
 The **Citations** column uses AMiner first. If its search endpoint returns
 HTTP 404 or 410, the plugin queries [OpenAlex](https://help.openalex.org/api/authentication/)
 by DOI, or by title if no valid DOI is available. These requests also apply to
@@ -44,6 +50,9 @@ Google Scholar is not queried automatically; see its
 [access guidance](https://scholar.google.com/intl/en/scholar/help.html#export).
 
 **中文说明** 插件将标题发送至 DBLP 新版检索接口，根据匹配的会议或期刊查询本地 CCF 目录。
+DBLP 未匹配或仅有 CoRR 记录时，插件会检查条目中的 NeurIPS 会议信息。仍无法判断且条目链接指向
+OpenReview 论坛或 PDF 时，插件仅向 OpenReview v2 接口发送论文 ID。只有标题匹配且记录确认主会录用时
+才会更新评级。接口不可用或证据不足时保留原结果。
 引用次数优先查询 AMiner。若接口返回 404 或 410，插件会用 DOI 查询 OpenAlex，
 没有有效 DOI 时按标题查询。自动导入条目也会执行这些查询。OpenAlex 对匿名访问有额度限制。
 不同数据库的引用统计可能不同，请在“CCF Info & Citations”子笔记中核对来源、查询时间和匹配记录。

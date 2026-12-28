@@ -60,11 +60,12 @@ async function onNotify(
 
 function onShutdown(): void {
   ExampleFactory.unregisterNotifier();
+  ExampleFactory.closeProgress();
   ztoolkit.unregisterAll();
   addon.data.dialog?.window?.close();
   // Remove addon object
   addon.data.alive = false;
-  // @ts-ignore
+  // @ts-ignore The plugin instance is attached to Zotero at runtime.
   delete Zotero[config.addonInstance];
 }
 

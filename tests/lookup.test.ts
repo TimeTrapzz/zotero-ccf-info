@@ -117,6 +117,43 @@ it("reports OpenAlex rate limiting without retrying", async (t) => {
   equal(requests.length, 2);
 });
 
+it("checks a public OpenReview ID only for unresolved DBLP results", async (t) => {
+  const entry = {
+    getField: (key: string) =>
+      key === "url" ? "https://openreview.net/forum?id=abc" : "",
+  };
+  const hit = [{ info: { title, key: "journals/corr/example" } }];
+  const notes = [
+    {
+      id: "abc",
+      forum: "abc",
+      content: {
+        title: { value: title },
+        venueid: { value: "NeurIPS.cc/2024/Conference" },
+      },
+    },
+  ];
+  const requests = mockRequests(t, [
+    [200, { result: { hits: { hit } } }],
+    [403, "Challenge"],
+    [200, { result: { hits: { "@total": "0" } } }],
+    [200, { notes }],
+    [
+      200,
+      {
+        result: {
+          hits: { hit: [{ info: { title, key: "conf/cvpr/article" } }] },
+        },
+      },
+    ],
+  ]);
+  equal(await PaperInfo.getPaperCCFRank(entry, title), "CCF-None CORR");
+  equal(requests[1], "GET https://api2.openreview.net/notes?id=abc");
+  equal(await PaperInfo.getPaperCCFRank(entry, title), "CCF-A NeurIPS");
+  equal(await PaperInfo.getPaperCCFRank(entry, title), "CCF-A CVPR");
+  equal(requests.length, 5);
+});
+
 it("sends word boundaries and app identity to DBLP v1 and ranks info.key", async (t) => {
   const hit = [
     { info: { title: "Another paper", key: "conf/nips/other" } },
@@ -139,6 +176,21 @@ it("sends word boundaries and app identity to DBLP v1 and ranks info.key", async
   match(requests[0], /&app=zotero-ccf-info_\d+\./);
 });
 
+it("reads the PACM PL conference issue from DBLP search results (#29)", async (t) => {
+  const paper = "On the complexity of checking transactional consistency";
+  const info = {
+    title: paper + ".",
+    key: "journals/pacmpl/BiswasE19",
+    volume: "3",
+    number: "OOPSLA",
+  };
+  const requests = mockRequests(t, [
+    [200, { result: { hits: { hit: [{ info }] } } }],
+  ]);
+  equal(await PaperInfo.getPaperCCFRank(item, paper), "CCF-A OOPSLA");
+  equal(requests.length, 1);
+});
+
 it("distinguishes empty DBLP hits, invalid JSON, and HTTP errors", async (t) => {
   mockRequests(t, [
     [200, { result: { hits: { "@total": "0" } } }],
@@ -159,6 +211,7 @@ it("saves both fields together for each batch entry even when one service fails"
     log() {},
     ProgressWindow: class {
       createLine() {}
+      changeLine() {}
       show() {}
       startCloseTimer() {}
     },
@@ -169,6 +222,7 @@ it("saves both fields together for each batch entry even when one service fails"
     "saveCCFInfoToNote",
     async (...args: unknown[]) => {
       saved.push(args);
+      return true;
     },
   );
   const entries = ["One", "Two"].map((title) => ({ getField: () => title }));

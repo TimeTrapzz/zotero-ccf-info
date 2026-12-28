@@ -3,9 +3,11 @@
 /* eslint-disable */
 // @ts-nocheck
 export type FluentMessageId =
+  | 'batch-progress'
+  | 'batch-results'
   | 'ccf-info'
   | 'citation-number'
   | 'get-ccf-info'
+  | 'legacy-unverified'
   | 'paper-info-update'
-  | 'requesting-citation-single'
-  | 'requesting-citations-multiple';
+  | 'requesting-citation-single';
